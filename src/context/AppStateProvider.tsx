@@ -278,18 +278,16 @@ function DocumentProvider({ children, mode, shareToken }: Props) {
     else run?.();
   }, [requestId, isLocal, backup]);
 
-  const recovery = useMemo(() => {
-    const afterCommit = (action: 'backup' | (() => void)) => () => {
-      requested.current = action;
-      requestRender();
-    };
-    return {
-      backupStatus, pending, issue, saving,
-      retryBackup: afterCommit('backup'),
-      retrySave: afterCommit(flushSave),
-      openCloudCopy: openCloudCopy && afterCommit(openCloudCopy),
-    };
-  }, [backupStatus, pending, issue, saving, flushSave, openCloudCopy]);
+  const requestRecovery = useCallback((action: 'backup' | (() => void)) => {
+    requested.current = action;
+    requestRender();
+  }, []);
+  const recovery = useMemo(() => ({
+    backupStatus, pending, issue, saving,
+    retryBackup: () => requestRecovery('backup'),
+    retrySave: () => requestRecovery(flushSave),
+    openCloudCopy: openCloudCopy && (() => requestRecovery(openCloudCopy)),
+  }), [backupStatus, pending, issue, saving, flushSave, openCloudCopy, requestRecovery]);
 
   // Daily version-history snapshot: at most once per calendar day, once the
   // primary document has loaded, ask the server to snapshot it (for "restore
