@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Sun, Moon, Undo2, Redo2, BookOpen, ChevronRight } from 'lucide-react';
+import { Sun, Moon, BookOpen, ChevronRight } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useAppState } from '../hooks/useAppState';
 import { downloadFile } from '../lib/downloadFile';
@@ -26,7 +26,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { HistoryButtons } from './DocumentHistory';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -82,8 +82,6 @@ export function SettingsPanel({ open, onClose, searchFocusToken }: Props) {
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
   const { state, dispatch, mode, expandAll, collapseAll } = useAppState();
-  const canUndo = state.history.past.length > 0;
-  const canRedo = state.history.future.length > 0;
   const isShared = mode === 'shared';
 
   const [displayName, setDisplayName] = useState(user?.user_metadata?.full_name ?? '');
@@ -326,44 +324,7 @@ export function SettingsPanel({ open, onClose, searchFocusToken }: Props) {
                   <kbd className="rounded border px-1.5 py-0.5 text-xs">Ctrl</kbd>+
                   <kbd className="rounded border px-1.5 py-0.5 text-xs">Y</kbd> on Windows).
                 </p>
-                <div className="flex gap-2">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="flex-1"
-                        disabled={!canUndo}
-                        onClick={() => dispatch({ type: 'UNDO' })}
-                        aria-label="Undo"
-                      >
-                        <Undo2 className="size-4" aria-hidden />
-                        Undo
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{navigator.platform.includes('Mac') ? '⌘Z' : 'Ctrl+Z'}</TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="flex-1"
-                        disabled={!canRedo}
-                        onClick={() => dispatch({ type: 'REDO' })}
-                        aria-label="Redo"
-                      >
-                        <Redo2 className="size-4" aria-hidden />
-                        Redo
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {navigator.platform.includes('Mac') ? '⌘⇧Z' : 'Ctrl+Shift+Z'}
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
+                <HistoryButtons />
 
                 <h3 className="mt-4 mb-1.5 text-sm font-semibold">Version history</h3>
                 {snapshotsLoading ? <ListSkeleton rows={2} /> : null}

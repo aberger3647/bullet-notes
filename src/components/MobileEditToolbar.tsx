@@ -3,7 +3,7 @@ import { IndentIncrease, IndentDecrease, Check, Users, Trash2 } from 'lucide-rea
 import { toast } from 'sonner';
 import { useAppState } from '../hooks/useAppState';
 import { openShareSheet, shareUrl } from '../lib/shareNode';
-import { findNodeById, locateNode } from '../state/treeOps';
+import { indentParentIndex, locateNode } from '../state/treeOps';
 import { revokeSharesInSubtree } from '../sync/sharesApi';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -23,7 +23,6 @@ export function MobileEditToolbar() {
     state,
     dispatch,
     editingBulletId,
-    editingIndentParentId,
     ensureExpanded,
     shareNodeFromGesture,
     getPendingShareToken,
@@ -32,18 +31,16 @@ export function MobileEditToolbar() {
   } = useAppState();
   const [shareBusy, setShareBusy] = useState(false);
 
-  const node = editingBulletId ? findNodeById(state.tree, editingBulletId) : null;
   const loc = editingBulletId ? locateNode(state.tree, editingBulletId) : null;
 
-  const canIndent = loc !== null && loc.index > 0;
+  const node = loc?.node;
+  const indentParentId = loc?.siblings[indentParentIndex(loc, state.settings.hideCompleted)]?.id;
+  const canIndent = Boolean(indentParentId);
   const canOutdent = loc !== null && Boolean(loc.parent);
   const isCompleted = node?.completed ?? false;
   const isShared = Boolean(node?.shareToken);
 
   if (!editingBulletId || !node) return null;
-
-  const indentParentId =
-    loc && loc.index > 0 ? loc.siblings[loc.index - 1]!.id : editingIndentParentId;
 
   const onIndent = () => {
     if (!canIndent) return;

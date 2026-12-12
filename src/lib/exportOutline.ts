@@ -31,6 +31,11 @@ export function exportToPlainText(nodes: BulletNode[]): string {
   return out.join('\n');
 }
 
+/** Import assigns new IDs. Keep blank rows, exact text and completion, without sharing metadata. */
+export function exportRecoveryOutline(nodes: BulletNode[]): string {
+  return JSON.stringify(nodes, ['text', 'completed', 'children'], 2);
+}
+
 /** Full-fidelity JSON dump of the tree (structure, completion, share tokens). */
 export function exportToJSON(nodes: BulletNode[]): string {
   return JSON.stringify(nodes, null, 2);

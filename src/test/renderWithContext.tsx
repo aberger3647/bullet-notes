@@ -44,7 +44,7 @@ export function makeContextValue(
     getPendingShareToken: vi.fn().mockReturnValue(undefined),
     completeShareForBullet: vi.fn(),
     editingBulletId: null,
-    editingIndentParentId: undefined,
+    recovery: { backupStatus: 'saved', retryBackup: vi.fn(), pending: false, saving: false, retrySave: vi.fn() },
     setEditingBullet: vi.fn(),
     scheduleClearEditingBullet: vi.fn(),
     keepEditingBullet: vi.fn(),

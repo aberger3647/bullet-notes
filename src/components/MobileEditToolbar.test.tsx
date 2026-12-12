@@ -34,6 +34,21 @@ describe('MobileEditToolbar', () => {
     expect(screen.getByRole('button', { name: 'Outdent' })).toBeDisabled();
   });
 
+  it('only offers visible siblings as indent targets when completed rows are hidden', () => {
+    const settings = { hideCompleted: true, theme: 'light' as const };
+    const done = node('done', [], { completed: true });
+    const first = renderWithContext(<MobileEditToolbar />, {
+      state: makeState([done, node('b')], { settings }), editingBulletId: 'b',
+    });
+    expect(screen.getByRole('button', { name: 'Indent' })).toBeDisabled();
+    first.unmount();
+    const { value } = renderWithContext(<MobileEditToolbar />, {
+      state: makeState([node('a'), done, node('b')], { settings }), editingBulletId: 'b',
+    });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Indent' }));
+    expect(value.ensureExpanded).toHaveBeenCalledWith('a');
+  });
+
   it('outdents a nested bullet', () => {
     const { value } = renderWithContext(<MobileEditToolbar />, {
       state: makeState([node('a', [node('a1')])]),

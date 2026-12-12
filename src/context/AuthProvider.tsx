@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import { volatileCopies } from '../lib/offlineDocumentCache';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { AuthContext } from './authContext';
 
@@ -24,7 +25,8 @@ export function AuthProvider({ children }: Props) {
       }
     });
 
-    const { data: subscription } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: subscription } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'SIGNED_OUT') volatileCopies.clear();
       setSession(nextSession);
       setLoading(false);
     });

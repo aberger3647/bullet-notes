@@ -212,14 +212,16 @@ function replaceSiblings(
   next: BulletNode[],
 ): BulletNode[] {
   if (targetSiblings === roots) return next;
-  const mapNodes = (nodes: BulletNode[]): BulletNode[] =>
-    nodes.map((n) => {
-      if (n.children === targetSiblings) {
-        return { ...n, children: next };
-      }
-      return { ...n, children: mapNodes(n.children) };
-    });
-  return mapNodes(roots);
+  // A sibling array belongs to exactly one parent. Copy just the path to it.
+  for (let i = 0; i < roots.length; i++) {
+    const node = roots[i];
+    const children = replaceSiblings(node.children, targetSiblings, next);
+    if (children === node.children) continue;
+    const copy = roots.slice();
+    copy[i] = { ...node, children };
+    return copy;
+  }
+  return roots;
 }
 
 /** Remove node from tree (immutable), returns new roots */
@@ -242,7 +244,7 @@ export function insertIntoSiblings(
   return replaceSiblings(roots, targetSiblings, copy);
 }
 
-/** Deep clone a subtree (for moves). */
+/** Deep clone a subtree for export. */
 export function cloneSubtree(node: BulletNode): BulletNode {
   return {
     ...node,
@@ -317,21 +319,22 @@ export function appendChild(roots: BulletNode[], parentId: string, child: Bullet
   return replaceSiblings(roots, parentLoc.siblings, sibs);
 }
 
-export function indentNode(roots: BulletNode[], id: string): BulletNode[] {
+export function indentParentIndex(loc: NodeLocation, hideCompleted: boolean): number {
+  let index = loc.index - 1;
+  while (index >= 0 && hideCompleted && loc.siblings[index].completed) index--;
+  return index;
+}
+
+export function indentNode(roots: BulletNode[], id: string, hideCompleted = false): BulletNode[] {
   const loc = locateNode(roots, id);
-  if (!loc || loc.index === 0) return roots;
-  const prev = loc.siblings[loc.index - 1];
-  const without = loc.siblings.filter((_, i) => i !== loc.index);
-  const rootsAfterRemove = replaceSiblings(roots, loc.siblings, without);
-  const newPrev: BulletNode = {
-    ...prev,
-    children: [...prev.children, loc.node],
-  };
-  const prevLoc = locateNode(rootsAfterRemove, prev.id);
-  if (!prevLoc) return roots;
-  const replacedPrevSiblings = [...prevLoc.siblings];
-  replacedPrevSiblings[prevLoc.index] = newPrev;
-  return replaceSiblings(rootsAfterRemove, prevLoc.siblings, replacedPrevSiblings);
+  if (!loc) return roots;
+  const index = indentParentIndex(loc, hideCompleted);
+  if (index < 0) return roots;
+  const prev = loc.siblings[index];
+  const siblings = loc.siblings.slice();
+  siblings.splice(loc.index, 1);
+  siblings[index] = { ...prev, children: [...prev.children, loc.node] };
+  return replaceSiblings(roots, loc.siblings, siblings);
 }
 
 export function outdentNode(roots: BulletNode[], id: string): BulletNode[] {
@@ -342,12 +345,10 @@ export function outdentNode(roots: BulletNode[], id: string): BulletNode[] {
   const parentLoc = locateNode(roots, parent.id);
   if (!parentLoc) return roots;
 
-  const nextChildren = loc.siblings.filter((_, i) => i !== loc.index);
-  const nextRoots = replaceSiblings(roots, loc.siblings, nextChildren);
-
-  const parentLoc2 = locateNode(nextRoots, parent.id);
-  if (!parentLoc2) return nextRoots;
-  return insertIntoSiblings(nextRoots, parentLoc2.siblings, parentLoc2.index + 1, loc.node);
+  const children = loc.siblings.filter((_, i) => i !== loc.index);
+  const siblings = parentLoc.siblings.slice();
+  siblings.splice(parentLoc.index, 1, { ...parent, children }, loc.node);
+  return replaceSiblings(roots, parentLoc.siblings, siblings);
 }
 
 export function toggleComplete(roots: BulletNode[], id: string): BulletNode[] {
@@ -378,9 +379,9 @@ export function setNodesCompleted(roots: BulletNode[], ids: string[], completed:
  * lets later ids in the same original sibling run nest under the item just
  * indented before them, keeping the group's relative order intact.
  */
-export function indentNodes(roots: BulletNode[], ids: string[]): BulletNode[] {
+export function indentNodes(roots: BulletNode[], ids: string[], hideCompleted = false): BulletNode[] {
   let next = roots;
-  for (const id of ids) next = indentNode(next, id);
+  for (const id of ids) next = indentNode(next, id, hideCompleted);
   return next;
 }
 
@@ -429,7 +430,7 @@ export function mergeNodeIntoPrevious(
 
 export function setNodeText(roots: BulletNode[], id: string, text: string): BulletNode[] {
   const loc = locateNode(roots, id);
-  if (!loc) return roots;
+  if (!loc || loc.node.text === text) return roots;
   const updated = { ...loc.node, text };
   const siblings = [...loc.siblings];
   siblings[loc.index] = updated;
@@ -451,30 +452,24 @@ export function moveNodeToPosition(
   newParentId: string | null,
   index: number,
 ): BulletNode[] {
-  if (activeId === newParentId) return roots;
-  if (newParentId !== null && isDescendantOf(roots, newParentId, activeId)) return roots;
-
+  if (!Number.isInteger(index)) return roots;
   const activeLoc = locateNode(roots, activeId);
   if (!activeLoc) return roots;
-  if (newParentId !== null && !locateNode(roots, newParentId)) return roots;
-
-  const currentParentId = activeLoc.parent?.id ?? null;
-  if (currentParentId === newParentId && activeLoc.index === index) return roots;
-
-  const subtree = cloneSubtree(activeLoc.node);
-  const rootsAfterRemove = removeNode(roots, activeId);
-
-  if (newParentId === null) {
-    const clamped = Math.max(0, Math.min(index, rootsAfterRemove.length));
-    const copy = [...rootsAfterRemove];
-    copy.splice(clamped, 0, subtree);
-    return copy;
+  const { siblings, parent, node } = activeLoc;
+  const without = siblings.slice();
+  without.splice(activeLoc.index, 1);
+  if ((parent?.id ?? null) === newParentId) {
+    const clamped = Math.max(0, Math.min(index, without.length));
+    if (clamped === activeLoc.index) return roots;
+    without.splice(clamped, 0, node);
+    return replaceSiblings(roots, siblings, without);
   }
 
-  const parentLoc = locateNode(rootsAfterRemove, newParentId);
-  if (!parentLoc) return roots;
-  const clamped = Math.max(0, Math.min(index, parentLoc.node.children.length));
-  return insertIntoSiblings(rootsAfterRemove, parentLoc.node.children, clamped, subtree);
+  // Looking up the destination *after* detaching also rejects self and descendants.
+  const detached = replaceSiblings(roots, siblings, without);
+  const target = newParentId === null ? detached : findNodeById(detached, newParentId)?.children;
+  if (!target) return roots;
+  return insertIntoSiblings(detached, target, Math.max(0, Math.min(index, target.length)), node);
 }
 
 export type SharedRoot = { id: string; shareToken: string };
@@ -644,19 +639,23 @@ function collectShareTokenMap(roots: BulletNode[]): Map<string, string | undefin
  * exactly as the snapshot recorded them.
  */
 export function reapplyLiveShareTokens(restoredTree: BulletNode[], liveTree: BulletNode[]): BulletNode[] {
+  if (restoredTree === liveTree) return restoredTree;
   const liveTokens = collectShareTokenMap(liveTree);
-  const apply = (node: BulletNode): BulletNode => {
-    const children = node.children.map(apply);
-    const liveToken = liveTokens.get(node.id);
-    const reconciled: BulletNode =
-      liveTokens.has(node.id) && liveToken !== node.shareToken
-        ? liveToken === undefined
-          ? stripShareToken(node)
-          : { ...node, shareToken: liveToken }
-        : node;
-    return children === node.children && reconciled === node ? node : { ...reconciled, children };
+  const apply = (nodes: BulletNode[]): BulletNode[] => {
+    let result = nodes;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      const children = apply(node.children);
+      const token = liveTokens.get(node.id);
+      const changed = liveTokens.has(node.id) && token !== node.shareToken;
+      if (children === node.children && !changed) continue;
+      if (result === nodes) result = nodes.slice();
+      const updated = children === node.children ? node : { ...node, children };
+      result[i] = !changed ? updated : token === undefined ? stripShareToken(updated) : { ...updated, shareToken: token };
+    }
+    return result;
   };
-  return restoredTree.map(apply);
+  return apply(restoredTree);
 }
 
 /** Custom clipboard MIME type used to round-trip a copied subtree (structure + text) between bullets. */
@@ -696,11 +695,12 @@ export function serializeSelectionClipboardText(roots: BulletNode[], ids: string
   return resolved.map((r) => '\t'.repeat(r.depth - minDepth) + r.text.replace(/\n/g, ' ')).join('\n');
 }
 
-function isBulletNodeShape(value: unknown): value is BulletNode {
+export function isBulletNodeShape(value: unknown): value is BulletNode {
   if (!value || typeof value !== 'object') return false;
   const n = value as Record<string, unknown>;
   return (
     typeof n.id === 'string' &&
+    (n.shareToken === undefined || typeof n.shareToken === 'string') &&
     typeof n.text === 'string' &&
     typeof n.completed === 'boolean' &&
     Array.isArray(n.children) &&

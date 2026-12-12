@@ -1,4 +1,6 @@
 import { createContext, type Dispatch } from 'react';
+import type { BackupStatus } from '../lib/offlineDocumentCache';
+import type { SaveIssue } from '../sync/useUserDocumentSync';
 import type { ShareResult } from '../lib/shareNode';
 import type { AppAction, AppState, BulletNode } from '../state/types';
 import type { SyncConnectionStatus } from '../sync/syncTypes';
@@ -29,8 +31,16 @@ export type AppStateContextValue = {
   getPendingShareToken: (id: string) => string | undefined;
   completeShareForBullet: (id: string, result: ShareResult) => void;
   editingBulletId: string | null;
-  editingIndentParentId: string | undefined;
-  setEditingBullet: (id: string, indentParentId?: string) => void;
+  recovery: {
+    backupStatus: BackupStatus;
+    retryBackup: () => void;
+    pending: boolean;
+    issue?: SaveIssue;
+    saving: boolean;
+    retrySave: () => void;
+    openCloudCopy?: () => void;
+  };
+  setEditingBullet: (id: string) => void;
   scheduleClearEditingBullet: () => void;
   keepEditingBullet: () => void;
   selectedIds: Set<string>;

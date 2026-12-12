@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { getDragDepth, getProjection, computeDropTarget } from './dragProjection';
 import type { FlattenedRow } from './treeOps';
+import { moveNodeToPosition } from './treeOps';
+import { node } from '../test/factories';
 
 describe('getDragDepth', () => {
   it('rounds to the nearest whole depth level', () => {
@@ -130,6 +132,26 @@ describe('getProjection', () => {
 });
 
 describe('computeDropTarget', () => {
+  it('maps all six visible reorders back into a zoomed list with hidden siblings', () => {
+    const ids = ['a', 'b', 'c'];
+    const hidden = node('done', [node('nested')], { completed: true });
+    const tree = [node('p', [hidden, node('a'), node('b'), node('c')])];
+    const view = { tree, zoomPath: ['p'], settings: { hideCompleted: true, theme: 'light' as const } };
+    for (const id of ids) {
+      for (let to = 0; to < ids.length; to++) {
+        if (ids[to] === id) continue;
+        const order = ids.filter(x => x !== id);
+        order.splice(to, 0, id);
+        const items = order.map(x => ({ id: x, parentId: null, depth: 0 }));
+        const target = computeDropTarget(items, id, view);
+        const moved = moveNodeToPosition(tree, id, target.newParentId, target.index);
+        expect(moved).toHaveLength(1);
+        expect(moved[0]!.children.filter(n => !n.completed).map(n => n.id)).toEqual(order);
+        expect(moved[0]!.children.find(n => n.completed)).toBe(hidden);
+      }
+    }
+  });
+
   it('gives index 0 for a top-level row with no preceding top-level siblings', () => {
     const items: FlattenedRow[] = [
       { id: 'active', depth: 0, parentId: null },

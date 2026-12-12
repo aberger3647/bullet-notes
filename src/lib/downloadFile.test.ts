@@ -24,4 +24,10 @@ describe('downloadFile', () => {
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
   });
+
+  it('releases the temporary URL even if starting the download throws', () => {
+    clickSpy.mockImplementationOnce(() => { throw Error('blocked'); });
+    expect(() => downloadFile('draft.json', 'application/json', '[]')).toThrow('blocked');
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
+  });
 });

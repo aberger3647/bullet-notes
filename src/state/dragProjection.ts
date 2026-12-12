@@ -1,4 +1,5 @@
-import type { FlattenedRow } from './treeOps';
+import { findNodeById, type FlattenedRow } from './treeOps';
+import type { PersistedState } from './types';
 
 /** Must track `.outline-children`'s `padding-left: 1.5rem` in App.css. */
 export const INDENT_WIDTH_PX = 24;
@@ -55,10 +56,20 @@ export function getProjection(
 export function computeDropTarget(
   items: FlattenedRow[],
   activeId: string,
+  view?: PersistedState,
 ): { newParentId: string | null; index: number } {
   const activeIndex = items.findIndex((r) => r.id === activeId);
   if (activeIndex === -1) return { newParentId: null, index: 0 };
   const parentId = items[activeIndex]!.parentId;
-  const index = items.slice(0, activeIndex).filter((r) => r.parentId === parentId).length;
-  return { newParentId: parentId, index };
+  const newParentId = parentId ?? view?.zoomPath.at(-1) ?? null;
+  const preceding = items.slice(0, activeIndex).filter((r) => r.parentId === parentId);
+  // Root rows in the projection belong to the zoomed bullet. The visible
+  // sibling count also excludes hidden branches, unlike the splice index.
+  if (view?.settings.hideCompleted && preceding.length) {
+    const siblings = newParentId === null ? view.tree : findNodeById(view.tree, newParentId)?.children;
+    const previous = preceding.at(-1)!.id;
+    const index = siblings?.filter(n => n.id !== activeId).findIndex(n => n.id === previous) ?? -1;
+    if (index >= 0) return { newParentId, index: index + 1 };
+  }
+  return { newParentId, index: preceding.length };
 }

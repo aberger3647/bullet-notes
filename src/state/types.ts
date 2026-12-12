@@ -28,6 +28,7 @@ export type AppState = {
   zoomPath: string[];
   settings: Settings;
   history: HistoryState;
+  textEdit?: { id: string; before: Snapshot };
   focusedId: string | null;
   focusCaret: FocusCaret;
 };
@@ -39,11 +40,12 @@ export type PersistedState = {
 };
 
 export type AppAction =
-  | { type: 'HYDRATE'; payload: PersistedState }
+  | { type: 'HYDRATE'; payload: PersistedState; keepUndo?: boolean }
+  | { type: 'END_TEXT_EDIT' }
   | { type: 'NEW_SIBLING_AFTER'; afterId: string; newId?: string }
   | { type: 'NEW_SIBLING_BEFORE'; beforeId: string; newId?: string }
   | { type: 'APPEND_CHILD'; parentId: string; newId?: string }
-  | { type: 'INDENT'; id: string }
+  | { type: 'INDENT'; id: string; hideCompleted?: boolean }
   | { type: 'OUTDENT'; id: string }
   | { type: 'TOGGLE_COMPLETE'; id: string }
   | { type: 'BULK_INDENT'; ids: string[] }

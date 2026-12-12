@@ -1,4 +1,4 @@
-import type { AppAction, AppState, BulletNode, FocusCaret, Snapshot } from './types';
+import type { AppAction, AppState, BulletNode, FocusCaret, HistoryState, Snapshot } from './types';
 import { MAX_HISTORY } from './types';
 import {
   createNode,
@@ -45,19 +45,33 @@ function capPast(past: Snapshot[]): Snapshot[] {
 }
 
 function snapshotOf(state: AppState): Snapshot {
-  return {
-    tree: structuredClone(state.tree),
-    zoomPath: [...state.zoomPath],
-  };
+  // Tree operations copy changed paths. A snapshot can retain the immutable roots.
+  return { tree: state.tree, zoomPath: state.zoomPath };
+}
+
+/** Include the current typing group for persistence, Undo and the next commit. */
+export function historyWithText({ history, textEdit }: Pick<AppState, 'history' | 'textEdit'>): HistoryState {
+  if (!textEdit) return history;
+  return { past: capPast([...history.past, textEdit.before]), future: [] };
 }
 
 function withCommit(state: AppState, next: Partial<AppState>): AppState {
-  const snap = snapshotOf(state);
+  let zoomPath = next.zoomPath ?? state.zoomPath;
+  if (next.tree && !next.zoomPath && zoomPath.length) {
+    const valid = sanitizeZoomPath(next.tree, zoomPath);
+    if (valid.length !== zoomPath.length) {
+      // Moving the zoomed branch changes its ancestors, not its identity.
+      const id = zoomPath.at(-1)!;
+      zoomPath = findNodeById(next.tree, id) ? [...getZoomPathToNode(next.tree, id), id] : valid;
+    }
+  }
   return {
     ...state,
     ...next,
+    zoomPath,
+    textEdit: undefined,
     history: {
-      past: capPast([...state.history.past, snap]),
+      past: capPast([...historyWithText(state).past, snapshotOf(state)]),
       future: [],
     },
   };
@@ -72,55 +86,36 @@ function isEmptyPasteTarget(node: BulletNode): boolean {
   return node.text === '' && node.children.length === 0 && !node.shareToken;
 }
 
-function applyUndo(state: AppState): AppState {
-  if (state.history.past.length === 0) return state;
-  const previous = state.history.past[state.history.past.length - 1]!;
-  const newPast = state.history.past.slice(0, -1);
-  const currentSnap: Snapshot = snapshotOf(state);
-  const tree = reapplyLiveShareTokens(previous.tree, state.tree);
+function stepHistory(state: AppState, undo: boolean): AppState {
+  const { past, future } = historyWithText(state);
+  const target = undo ? past.at(-1) : future[0];
+  if (!target) return state;
+  const current = snapshotOf(state);
+  const tree = reapplyLiveShareTokens(target.tree, state.tree);
   return {
     ...state,
     tree,
-    zoomPath: sanitizeZoomPath(tree, previous.zoomPath),
+    zoomPath: sanitizeZoomPath(tree, target.zoomPath),
     focusedId: null,
-    history: {
-      past: newPast,
-      future: [currentSnap, ...state.history.future],
-    },
-  };
-}
-
-function applyRedo(state: AppState): AppState {
-  if (state.history.future.length === 0) return state;
-  const next = state.history.future[0]!;
-  const newFuture = state.history.future.slice(1);
-  const currentSnap: Snapshot = snapshotOf(state);
-  const tree = reapplyLiveShareTokens(next.tree, state.tree);
-  return {
-    ...state,
-    tree,
-    zoomPath: sanitizeZoomPath(tree, next.zoomPath),
-    focusedId: null,
-    history: {
-      past: capPast([...state.history.past, currentSnap]),
-      future: newFuture,
-    },
+    textEdit: undefined,
+    history: undo
+      ? { past: past.slice(0, -1), future: [current, ...future] }
+      : { past: capPast([...past, current]), future: future.slice(1) },
   };
 }
 
 export function appReducer(state: AppState, action: AppAction): AppState {
+  // A replayed insert must never create two rows with the same identity.
+  const newId = 'newId' in action ? action.newId : undefined;
+  if (newId && findNodeById(state.tree, newId)) return state;
   switch (action.type) {
     case 'HYDRATE': {
       const tree = action.payload.tree?.length ? action.payload.tree : initialAppState.tree;
       const zoomPath = sanitizeZoomPath(tree, action.payload.zoomPath ?? []);
-      return {
-        ...state,
-        tree,
-        zoomPath,
-        settings: { ...initialSettings, ...action.payload.settings },
-        history: { past: [], future: [] },
-        focusedId: null,
-      };
+      const settings = { ...initialSettings, ...action.payload.settings };
+      const loaded = { tree, zoomPath, settings, focusedId: null };
+      if (action.keepUndo) return withCommit(state, loaded);
+      return { ...state, ...loaded, history: { past: [], future: [] }, textEdit: undefined };
     }
     case 'SET_FOCUSED':
       return { ...state, focusedId: action.id, focusCaret: action.caret ?? 'all' };
@@ -129,15 +124,24 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'SET_THEME':
       return { ...state, settings: { ...state.settings, theme: action.value } };
     case 'UNDO':
-      return applyUndo(state);
     case 'REDO':
-      return applyRedo(state);
+      return stepHistory(state, action.type === 'UNDO');
     case 'RESTORE_HISTORY':
-      return { ...state, history: action.history };
+      return { ...state, textEdit: undefined, history: action.history };
+    case 'END_TEXT_EDIT':
+      return state.textEdit ? { ...state, history: historyWithText(state), textEdit: undefined } : state;
     case 'SET_TEXT': {
       const nextTree = setNodeText(state.tree, action.id, action.text);
       if (nextTree === state.tree) return state;
-      return { ...state, tree: nextTree };
+      if (state.textEdit?.id === action.id) {
+        const reverted = findNodeById(state.textEdit.before.tree, action.id)?.text === action.text;
+        return { ...state, tree: nextTree, textEdit: reverted ? undefined : state.textEdit };
+      }
+      // Redo restores a whole tree and would overwrite this edit.
+      const history = state.history.future.length > 0
+        ? { past: state.history.past, future: [] }
+        : historyWithText(state);
+      return { ...state, tree: nextTree, history, textEdit: { id: action.id, before: snapshotOf(state) } };
     }
     case 'DELETE_NODE': {
       const loc = locateNode(state.tree, action.id);
@@ -258,7 +262,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
     case 'BULK_INDENT': {
       if (action.ids.length === 0) return state;
-      const nextTree = indentNodes(state.tree, action.ids);
+      const nextTree = indentNodes(state.tree, action.ids, state.settings.hideCompleted);
       if (nextTree === state.tree) return state;
       return withCommit(state, { tree: nextTree });
     }
@@ -296,7 +300,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return withCommit(state, { tree: nextTree, focusedId: fresh.id, focusCaret: 'all' });
     }
     case 'INDENT': {
-      const nextTree = indentNode(state.tree, action.id);
+      const nextTree = indentNode(state.tree, action.id, action.hideCompleted ?? state.settings.hideCompleted);
       if (nextTree === state.tree) return state;
       return withCommit(state, { tree: nextTree, focusedId: action.id, focusCaret: 'all' });
     }
@@ -317,12 +321,14 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       if (!loc) return state;
       const nextPath = [...getZoomPathToNode(state.tree, action.id), action.id];
       if (loc.node.children.length === 0) {
+        if (action.newChildId && findNodeById(state.tree, action.newChildId)) return state;
         const first = action.newChildId
           ? createNode({ id: action.newChildId, text: '' })
           : createNode({ text: '' });
         const nextTree = appendChild(state.tree, action.id, first);
         return withCommit(state, { tree: nextTree, zoomPath: nextPath, focusedId: first.id, focusCaret: 'all' });
       }
+      if (state.zoomPath.at(-1) === action.id) return state;
       return withCommit(state, { zoomPath: nextPath, focusedId: null });
     }
     case 'ZOOM_BACK': {
@@ -343,6 +349,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'NAVIGATE_TO_BULLET': {
       if (!findNodeById(state.tree, action.id)) return state;
       const zoomPath = getZoomPathToNode(state.tree, action.id);
+      if (zoomPath.at(-1) === state.zoomPath.at(-1)) {
+        return { ...state, focusedId: action.id, focusCaret: 'all' };
+      }
       return withCommit(state, { zoomPath, focusedId: action.id, focusCaret: 'all' });
     }
     case 'MOVE_NODE': {

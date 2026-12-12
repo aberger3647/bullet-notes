@@ -40,6 +40,7 @@ vi.mock('../sync/useSharedSubtreeSync', () => ({
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 // --- jsdom gaps that the app code touches ---

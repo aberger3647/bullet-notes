@@ -226,9 +226,9 @@ Filter by completion status within a segment:
 
 ## Undo & Redo
 
-Structural changes are tracked in a history stack (up to 50 snapshots).
+The primary document keeps up to 50 undo steps. Typing in one bullet forms one step until you leave it, edit another bullet, or change the outline or zoom level.
 
-**Actions that create undo history:**
+**Other actions that create undo history**
 
 - Toggle complete
 - Create, indent, or outdent bullets
@@ -237,11 +237,11 @@ Structural changes are tracked in a history stack (up to 50 snapshots).
 - Drag-and-drop moves
 - Navigate to a search result
 
-**Actions that do not create undo history:**
+Undo and Redo are available beside the zoom trail, in Settings and via global keyboard shortcuts while editing a bullet. A new edit clears redo. Shared documents disable undo and redo.
 
-- Typing text (text edits apply immediately without polluting the undo stack)
+The app saves the current outline, zoom, settings, expansion and history in this browser for your account. **Retry backup** tries to save the latest version again if storage fails. If a recovered draft differs from the cloud version, review the draft before choosing **Replace cloud copy**. **Open cloud copy** keeps the draft available through Undo.
 
-Undo and redo are available in the Settings panel and via global keyboard shortcuts, and work everywhere — including while your caret is in a bullet's text field, where they replace the browser's native per-keystroke undo with the app's tree-level history. In shared documents, undo and redo are disabled to keep all collaborators on the same live state. For the primary local document, the undo/redo stack (up to 50 snapshots) and the expand/collapse state both **persist across reloads** in `localStorage`, separately from the cloud-synced document content.
+If a backup or cloud save fails, keep the tab open and choose **Download draft** before reloading or signing out. The local file `honeydew-draft.json` contains the full current outline, including hidden and collapsed bullets. It keeps text, nesting and completion, and omits IDs, share tokens and history. **Settings → Import** adds a copy with new IDs. Downloading leaves the save warning in place.
 
 ---
 
@@ -339,8 +339,8 @@ Personal notes (the `/` route) are saved automatically to **Supabase PostgreSQL*
 
 ### Offline support
 
-- The last successfully synced version of your primary document is cached locally. If a fetch or save fails while offline, the app falls back to that cached version and shows an **"you're offline"** banner instead of erroring out; changes resume syncing once you're back online.
-- The app registers a service worker that caches the app shell (HTML/JS/CSS/icons) for repeat visits, and ships a web manifest so it can be **installed** from the browser (Add to Home Screen / install prompt). This covers *reopening the app and viewing your last-synced content* offline — it does not support offline editing with later conflict resolution.
+- If loading fails, Honeydew can open the latest account-specific backup in this browser. Choose **Check cloud copy** after editing offline to check for changes before uploading. A failed cloud save leaves the editor open. Use **Retry cloud save** after reconnecting.
+- The app registers a service worker that caches the app shell (HTML/JS/CSS/icons) for repeat visits, and ships a web manifest so it can be **installed** from the browser (Add to Home Screen / install prompt). Offline reopening requires a cached document for your account. The app does not merge concurrent edits automatically.
 
 ### Upgrading from local storage
 

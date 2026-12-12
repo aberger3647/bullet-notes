@@ -520,7 +520,7 @@ export function BulletRow({
         onPaste={onPaste}
         onCopy={onCopy}
         onMouseDown={onDragSelectMouseDown}
-        onFocus={() => setEditingBullet(node.id, indentParentId)}
+        onFocus={() => setEditingBullet(node.id)}
         onBlur={() => scheduleClearEditingBullet()}
       />
       {editors.length > 0 ? (

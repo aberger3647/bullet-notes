@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -8,8 +9,8 @@ import {
   type Dispatch,
   type ReactNode,
 } from 'react';
-import { appReducer, initialAppState } from '../state/reducer';
-import type { AppAction, AppState, BulletNode, HistoryState, PersistedState } from '../state/types';
+import { appReducer, historyWithText, initialAppState } from '../state/reducer';
+import type { AppAction, AppState, BulletNode, PersistedState } from '../state/types';
 import {
   getChildrenForZoom,
   sanitizeZoomPath,
@@ -22,6 +23,13 @@ import {
 } from '../state/treeOps';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { toast } from 'sonner';
+import {
+  createBackupWriter,
+  readOfflineDocumentCache,
+  volatileCopies,
+  type BackupStatus,
+  type LocalDocument,
+} from '../lib/offlineDocumentCache';
 import { openShareSheet, shareUrl, type ShareResult } from '../lib/shareNode';
 import { createSharedDocument, useDocumentSync } from '../sync/useDocumentSync';
 import { useSharedSubtreeSync } from '../sync/useSharedSubtreeSync';
@@ -36,7 +44,6 @@ import { OutlineLoadingSkeleton } from '../components/OutlineLoadingSkeleton';
 const SHARE_TOAST_ID = 'share-toast';
 const STORAGE_KEY = 'bullet-notes:v1';
 const EXPANDED_STORAGE_KEY = 'bullet-notes:v1:expanded';
-const HISTORY_STORAGE_KEY = 'bullet-notes:v1:history';
 const LAST_SNAPSHOT_STORAGE_KEY = 'bullet-notes:v1:lastSnapshotDate';
 
 function expandedStorageKey(mode: AppMode, shareToken?: string): string {
@@ -59,26 +66,6 @@ function readExpandedFromStorage(key: string): Set<string> {
 function writeExpandedToStorage(key: string, expanded: Set<string>) {
   try {
     localStorage.setItem(key, JSON.stringify([...expanded]));
-  } catch {
-    /* ignore quota/availability errors */
-  }
-}
-
-function readHistoryFromStorage(): HistoryState | null {
-  try {
-    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as HistoryState;
-    if (!parsed || !Array.isArray(parsed.past) || !Array.isArray(parsed.future)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function writeHistoryToStorage(history: HistoryState) {
-  try {
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
   } catch {
     /* ignore quota/availability errors */
   }
@@ -112,15 +99,37 @@ type Props = {
   shareToken?: string;
 };
 
-export function AppStateProvider({ children, mode, shareToken }: Props) {
+export function AppStateProvider(props: Props) {
+  const { user } = useAuth();
+  const key = JSON.stringify([user?.id, props.mode, props.shareToken]);
+  return <DocumentProvider key={key} {...props} />;
+}
+
+function DocumentProvider({ children, mode, shareToken }: Props) {
   const { user } = useAuth();
   const displayName = user?.user_metadata?.full_name || user?.email || 'Someone';
+  const isShared = mode === 'shared' && Boolean(shareToken);
+  const isLocal = mode === 'local';
   const [state, dispatch] = useReducer(appReducer, initialAppState);
+  const owner = user?.id;
+  const [cached] = useState(() => isLocal
+    ? (owner ? volatileCopies.get(owner) : null) ?? readOfflineDocumentCache(owner)
+    : null);
+  const [writeBackup] = useState(() => createBackupWriter(owner));
+  const [backupStatus, setBackupStatus] = useState<BackupStatus>('saved');
+  const lastBackupStatus = useRef<BackupStatus>('saved');
   const [expanded, setExpanded] = useState<Set<string>>(() =>
-    readExpandedFromStorage(expandedStorageKey(mode, shareToken)),
+    cached?.expanded ? new Set(cached.expanded) : readExpandedFromStorage(expandedStorageKey(mode, shareToken)),
   );
   const [editingBulletId, setEditingBulletId] = useState<string | null>(null);
-  const [editingIndentParentId, setEditingIndentParentId] = useState<string | undefined>(undefined);
+  const visibleChildren = useMemo(() => getVisibleForView(state), [state]);
+  const visibleOrder = useMemo(
+    () => getVisibleOrder(visibleChildren, expanded, state.settings.hideCompleted),
+    [visibleChildren, expanded, state.settings.hideCompleted],
+  );
+  // An unmounted contentEditable may never blur. Do not leave its mobile
+  // actions targeting a hidden row after navigation, undo or filtering.
+  if (editingBulletId && !visibleOrder.includes(editingBulletId)) setEditingBulletId(null);
   const pendingShareTokens = useRef(new Map<string, string>());
   const pendingSharePromises = useRef(new Map<string, Promise<string>>());
   const isRemoteRef = useRef(false);
@@ -144,28 +153,17 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
     });
   }, []);
 
-  const onHydrateUser = useCallback((payload: PersistedState) => {
-    dispatch({
-      type: 'HYDRATE',
-      payload: {
-        tree: payload.tree,
-        zoomPath: sanitizeZoomPath(payload.tree, payload.zoomPath ?? []),
-        settings: payload.settings ?? { hideCompleted: false, theme: 'light' },
-      },
-    });
+  const historyToRestore = useRef(cached?.history);
+  const onHydrateUser = useCallback((payload: LocalDocument, keepUndo = false) => {
+    // Only attach history to the exact version that was saved with it.
+    historyToRestore.current = payload.history;
+    dispatch({ type: 'HYDRATE', payload, keepUndo });
   }, []);
 
-  const onFirstVisit = useCallback((): PersistedState | null => {
-    const local = readLocalStoragePayload();
-    if (local) {
-      try {
-        localStorage.removeItem(STORAGE_KEY);
-      } catch {
-        /* ignore */
-      }
-      return local;
-    }
-    return null;
+  const legacyImport = useRef<PersistedState | null>(null);
+  const onFirstVisit = useCallback(() => {
+    legacyImport.current = readLocalStoragePayload();
+    return legacyImport.current;
   }, []);
 
   const onRemoteAction = useCallback((action: AppAction) => {
@@ -175,9 +173,6 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
       isRemoteRef.current = false;
     });
   }, []);
-
-  const isShared = mode === 'shared' && Boolean(shareToken);
-  const isLocal = mode === 'local';
 
   const {
     status: sharedSyncStatus,
@@ -198,10 +193,12 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
   });
   const readOnly = isShared && sharedPermission === 'view';
 
-  const { status: userSyncStatus } = useUserDocumentSync({
-    tree: state.tree,
-    zoomPath: state.zoomPath,
-    settings: state.settings,
+  const { tree, zoomPath, settings, history, textEdit } = state;
+  const payload = useMemo(() => ({ tree, zoomPath, settings }), [tree, zoomPath, settings]);
+  const savedHistory = useMemo(() => historyWithText({ history, textEdit }), [history, textEdit]);
+  const { status: userSyncStatus, pending, issue, saving, flushSave, hydrated, openCloudCopy } = useUserDocumentSync({
+    document: payload,
+    cached,
     enabled: isLocal && isSupabaseConfigured(),
     onHydrate: onHydrateUser,
     onFirstVisit,
@@ -224,25 +221,75 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
     document.documentElement.dataset.theme = state.settings.theme;
   }, [state.settings.theme]);
 
-  useEffect(() => {
-    writeExpandedToStorage(expandedStorageKey(mode, shareToken), expanded);
-  }, [expanded, mode, shareToken]);
-
-  const historyRestoredRef = useRef(false);
-  useEffect(() => {
-    if (!isLocal || historyRestoredRef.current) return;
-    if (state.tree === initialAppState.tree) return; // not hydrated yet
-    historyRestoredRef.current = true;
-    const saved = readHistoryFromStorage();
-    if (saved && (saved.past.length > 0 || saved.future.length > 0)) {
-      dispatch({ type: 'RESTORE_HISTORY', history: saved });
+  const backup = useCallback(() => {
+    const current = { ...payload, pending, history: savedHistory, expanded: [...expanded] };
+    const result = writeBackup(current);
+    if (owner) {
+      if (result === 'failed') volatileCopies.set(owner, current);
+      else volatileCopies.delete(owner);
     }
-  }, [isLocal, state.tree]);
+    if (lastBackupStatus.current !== result) {
+      lastBackupStatus.current = result;
+      queueMicrotask(() => setBackupStatus(result));
+    }
+  }, [owner, writeBackup, payload, pending, savedHistory, expanded]);
 
   useEffect(() => {
-    if (!isLocal || !historyRestoredRef.current) return;
-    writeHistoryToStorage(state.history);
-  }, [isLocal, state.history]);
+    if (isShared) writeExpandedToStorage(expandedStorageKey(mode, shareToken), expanded);
+  }, [isShared, expanded, mode, shareToken]);
+
+  useEffect(() => {
+    if (!isLocal || (userSyncStatus !== 'connected' && userSyncStatus !== 'offline')) return;
+    if (!hydrated && tree === initialAppState.tree) return;
+    if (legacyImport.current && !pending) {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+        legacyImport.current = null;
+      } catch { /* The cloud save already succeeded. */ }
+    }
+    if (historyToRestore.current) {
+      dispatch({ type: 'RESTORE_HISTORY', history: historyToRestore.current });
+      historyToRestore.current = undefined;
+      return; // Never write the empty intermediate stack over the saved one.
+    }
+    backup();
+  }, [isLocal, userSyncStatus, pending, hydrated, tree, backup]);
+
+  useEffect(() => {
+    if (!isLocal || backupStatus === 'saved') return;
+    if (!pending && !savedHistory.past.length && !savedHistory.future.length) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isLocal, backupStatus, pending, savedHistory]);
+
+  // A final input and a recovery click can be batched. Let the sync hook check
+  // the captured decision against the committed document before acting on it.
+  const requested = useRef<'backup' | (() => void) | null>(null);
+  const [requestId, requestRender] = useReducer((id: number) => id + 1, 0);
+  useLayoutEffect(() => {
+    const run = requested.current;
+    requested.current = null;
+    if (!isLocal) return;
+    if (run === 'backup') backup();
+    else run?.();
+  }, [requestId, isLocal, backup]);
+
+  const recovery = useMemo(() => {
+    const afterCommit = (action: 'backup' | (() => void)) => () => {
+      requested.current = action;
+      requestRender();
+    };
+    return {
+      backupStatus, pending, issue, saving,
+      retryBackup: afterCommit('backup'),
+      retrySave: afterCommit(flushSave),
+      openCloudCopy: openCloudCopy && afterCommit(openCloudCopy),
+    };
+  }, [backupStatus, pending, issue, saving, flushSave, openCloudCopy]);
 
   // Daily version-history snapshot: at most once per calendar day, once the
   // primary document has loaded, ask the server to snapshot it (for "restore
@@ -278,11 +325,17 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
   const wrappedDispatch = useCallback<Dispatch<AppAction>>(
     (action) => {
       if (isShared && (action.type === 'UNDO' || action.type === 'REDO')) return;
+      if (action.type === 'HYDRATE' && isLocal && hydrated) {
+        // The settings version picker replaces a document already being edited.
+        onHydrateUser(action.payload, true);
+        return;
+      }
       let outgoing = action;
+      if (action.type === 'INDENT') outgoing = { ...action, hideCompleted: settingsRef.current.hideCompleted };
       if (isShared) {
         const rootId = treeRef.current[0]?.id;
         if (rootId) {
-          const clamped = clampActionToSharedRoot(treeRef.current, action, rootId);
+          const clamped = clampActionToSharedRoot(treeRef.current, outgoing, rootId);
           if (!clamped) return;
           outgoing = clamped;
         }
@@ -292,7 +345,7 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
       if (isShared) broadcastRef.current(outgoing);
       else if (isLocal) subtreeBroadcastRef.current(outgoing);
     },
-    [isShared, isLocal],
+    [isShared, isLocal, hydrated, onHydrateUser],
   );
 
   const commitShareResult = useCallback((id: string, result: ShareResult) => {
@@ -441,10 +494,6 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
   // synchronous event (e.g. a drag gesture crossing several bullets in one mousemove handler),
   // and state set during one call wouldn't be visible to a later call in that same batch.
   const selectionAnchorRef = useRef<string | null>(null);
-  const visibleOrder = useMemo(
-    () => getVisibleOrder(getVisibleForView(state), expanded, state.settings.hideCompleted),
-    [state, expanded],
-  );
 
   const clearSelection = useCallback(() => {
     selectionAnchorRef.current = null;
@@ -502,18 +551,17 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
   }, []);
 
   const scheduleClearEditingBullet = useCallback(() => {
+    dispatch({ type: 'END_TEXT_EDIT' });
     if (clearEditingTimerRef.current) clearTimeout(clearEditingTimerRef.current);
     clearEditingTimerRef.current = setTimeout(() => {
       clearEditingTimerRef.current = null;
       setEditingBulletId(null);
-      setEditingIndentParentId(undefined);
     }, 200);
   }, []);
 
-  const setEditingBullet = useCallback((id: string, indentParentId?: string) => {
+  const setEditingBullet = useCallback((id: string) => {
     keepEditingBullet();
     setEditingBulletId(id);
-    setEditingIndentParentId(indentParentId);
     clearSelection();
   }, [keepEditingBullet, clearSelection]);
 
@@ -533,8 +581,6 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
     },
     [],
   );
-
-  const visibleChildren = useMemo(() => getVisibleForView(state), [state]);
 
   // Document-level (not per-bullet) so Cmd/Ctrl+C copies the selection regardless of what
   // currently has DOM focus — e.g. after shift-clicking bullet markers, focus sits on a marker
@@ -581,7 +627,7 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
       getPendingShareToken,
       completeShareForBullet: commitShareResult,
       editingBulletId,
-      editingIndentParentId,
+      recovery,
       setEditingBullet,
       scheduleClearEditingBullet,
       keepEditingBullet,
@@ -614,7 +660,7 @@ export function AppStateProvider({ children, mode, shareToken }: Props) {
       getPendingShareToken,
       commitShareResult,
       editingBulletId,
-      editingIndentParentId,
+      recovery,
       setEditingBullet,
       scheduleClearEditingBullet,
       keepEditingBullet,

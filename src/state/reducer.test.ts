@@ -25,6 +25,27 @@ describe('SET_TEXT', () => {
     const next = appReducer(s, { type: 'SET_TEXT', id: 'a', text: 'new' });
     expect(next.tree[0]!.text).toBe('new');
     expect(next.history.past).toHaveLength(0);
+    expect(next.history).toBe(s.history);
+  });
+
+  it('prevents redo from overwriting text edited after undo while keeping earlier undo steps', () => {
+    const s = stateWith([node('a', [node('b')])]);
+    const zoomed = appReducer(s, { type: 'ZOOM_INTO', id: 'a' });
+    const completed = appReducer(zoomed, { type: 'TOGGLE_COMPLETE', id: 'b' });
+    const undone = appReducer(completed, { type: 'UNDO' });
+    const edited = appReducer(undone, { type: 'SET_TEXT', id: 'b', text: 'updated' });
+
+    expect(appReducer(edited, { type: 'REDO' }).tree[0]!.children[0]!.text).toBe('updated');
+    expect(edited.history).toEqual({ past: zoomed.history.past, future: [] });
+  });
+
+  it('preserves redo when the text is unchanged', () => {
+    const completed = appReducer(stateWith([node('a')]), { type: 'TOGGLE_COMPLETE', id: 'a' });
+    const undone = appReducer(completed, { type: 'UNDO' });
+    const unchanged = appReducer(undone, { type: 'SET_TEXT', id: 'a', text: 'a' });
+
+    expect(unchanged).toBe(undone);
+    expect(appReducer(unchanged, { type: 'REDO' }).tree).toEqual(completed.tree);
   });
 
   it('returns the same state when the node is missing', () => {

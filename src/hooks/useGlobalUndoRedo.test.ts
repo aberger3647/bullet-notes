@@ -56,6 +56,17 @@ describe('useGlobalUndoRedo', () => {
     editable.remove();
   });
 
+  it('leaves composing, alternate and already handled keys alone', () => {
+    const dispatch = vi.fn();
+    renderHook(() => useGlobalUndoRedo(dispatch));
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, isComposing: true });
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, altKey: true });
+    const handled = new KeyboardEvent('keydown', { key: 'z', metaKey: true, cancelable: true });
+    handled.preventDefault();
+    window.dispatchEvent(handled);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it('does not attach a listener when disabled', () => {
     const dispatch = vi.fn();
     renderHook(() => useGlobalUndoRedo(dispatch, false));

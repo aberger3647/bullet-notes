@@ -260,13 +260,18 @@ export function DocsPage() {
             seconds while you edit.
           </p>
           <p>
-            Your bullet tree, zoom level, settings, expand/collapse state, and undo history are all
-            remembered across reloads.
+            Undo and Redo are beside the zoom trail and in Settings. Typing in one bullet counts
+            as one step until you leave it or change the outline. This browser also saves your
+            outline, zoom level, settings, expanded bullets and undo history.
           </p>
           <p>
-            If your connection drops, your <strong>primary document</strong> keeps working from
-            the last version that synced successfully — a banner lets you know you&apos;re offline,
-            and changes sync again once you&apos;re back online. Honeydew can also be{' '}
+            If saving fails, choose <strong>Download draft</strong> before reloading or signing out.
+            This saves all bullets, including hidden ones, in a JSON file you can add back from
+            Settings → Import. Keep the tab open and choose <strong>Retry backup</strong> to try
+            saving locally again. If cloud saving fails, reconnect and choose <strong>Retry cloud
+            save</strong>. If you opened a backup offline, choose <strong>Check cloud copy</strong>
+            {' '}after reconnecting. Review any recovered edits before replacing the cloud copy.
+            Opening the cloud copy keeps your draft available through Undo. Honeydew can also be{' '}
             <strong>installed</strong> like an app from your browser&apos;s install/add-to-home-screen
             prompt.
           </p>

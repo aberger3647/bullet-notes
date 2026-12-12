@@ -13,7 +13,7 @@ export function useGlobalUndoRedo(dispatch: Dispatch<AppAction>, enabled = true)
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (!el) return;
+      if (!el || e.defaultPrevented || e.isComposing || e.altKey) return;
       if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
       const key = e.key.toLowerCase();
       if (e.metaKey || e.ctrlKey) {

@@ -4,6 +4,7 @@ import { Home, Settings, Plus, Users } from 'lucide-react';
 import { BulletList } from './components/BulletList';
 import { MobileEditToolbar } from './components/MobileEditToolbar';
 import { SelectionToolbar } from './components/SelectionToolbar';
+import { HistoryButtons, SaveNotice } from './components/DocumentHistory';
 import { DocsPage } from './components/DocsPage';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SharedWithMeSection } from './components/SharedWithMeSection';
@@ -151,14 +152,7 @@ function Shell() {
           </div>
         ) : null}
 
-        {mode === 'local' && syncStatus === 'offline' ? (
-          <div
-            className="mb-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm"
-            role="status"
-          >
-            You're offline — showing your last synced version. Changes will sync once you're back online.
-          </div>
-        ) : null}
+        <SaveNotice />
 
         <div className="flex items-start justify-between gap-3">
           <nav className="mb-1.5 flex flex-wrap items-center gap-y-0.5 text-sm" aria-label="Zoom trail">
@@ -197,6 +191,7 @@ function Shell() {
               );
             })}
           </nav>
+          <HistoryButtons compact />
         </div>
 
         {title !== null && <h1 className="zoom-title mt-1 text-2xl font-semibold text-balance">{title}</h1>}

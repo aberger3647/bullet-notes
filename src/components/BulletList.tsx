@@ -254,7 +254,7 @@ export function BulletList() {
       delta?.x ?? 0,
     );
     if (!result) return;
-    const { newParentId, index } = computeDropTarget(result.items, activeId);
+    const { newParentId, index } = computeDropTarget(result.items, activeId, state);
     dispatch({ type: 'MOVE_NODE', activeId, newParentId, index });
   };
 
