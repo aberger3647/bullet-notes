@@ -33,7 +33,7 @@ beforeEach(() => {
     createdChannels.push(ch);
     return ch as unknown as ReturnType<typeof supabase.channel>;
   });
-  vi.mocked(supabase.removeChannel).mockResolvedValue({ status: 'ok', error: null });
+  vi.mocked(supabase.removeChannel).mockResolvedValue('ok');
   vi.mocked(persistDocument).mockResolvedValue(undefined);
 });
 

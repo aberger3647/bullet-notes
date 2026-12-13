@@ -18,16 +18,16 @@ describe('useBulletDragSelect', () => {
   let rowA: HTMLElement;
   let rowB: HTMLElement;
   let rowC: HTMLElement;
-  let selectRange: ReturnType<typeof vi.fn>;
-  let clearSelection: ReturnType<typeof vi.fn>;
+  let selectRange: ReturnType<typeof vi.fn<(id: string) => void>>;
+  let clearSelection: ReturnType<typeof vi.fn<() => void>>;
   let elementFromPointSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     rowA = makeRow('a');
     rowB = makeRow('b');
     rowC = makeRow('c');
-    selectRange = vi.fn();
-    clearSelection = vi.fn();
+    selectRange = vi.fn<(id: string) => void>();
+    clearSelection = vi.fn<() => void>();
     elementFromPointSpy = vi.fn().mockReturnValue(null);
     document.elementFromPoint = elementFromPointSpy as unknown as typeof document.elementFromPoint;
   });

@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.mocked(supabase.channel).mockImplementation(
     () => makeFakeChannel() as unknown as ReturnType<typeof supabase.channel>,
   );
-  vi.mocked(supabase.removeChannel).mockResolvedValue({ status: 'ok', error: null });
+  vi.mocked(supabase.removeChannel).mockResolvedValue('ok');
   vi.mocked(persistDocument).mockResolvedValue(undefined);
   vi.mocked(fetchDocument).mockResolvedValue({
     id: 'doc-1',
